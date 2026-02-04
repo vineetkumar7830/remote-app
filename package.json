@@ -1,0 +1,14 @@
+{
+    "name": "remote-access-app",
+    "version": "1.0.0",
+    "description": "Remote Access Application - Backend, Admin, and Mobile",
+    "scripts": {
+        "dev:backend": "cd backend && npm run start:dev",
+        "dev:admin": "cd frontend/admin && npm run dev",
+        "dev:app": "cd frontend/application && npm start",
+        "dev": "concurrently \"npm run dev:backend\" \"npm run dev:admin\" \"npm run dev:app\""
+    },
+    "dependencies": {
+        "concurrently": "^9.2.1"
+    }
+}
