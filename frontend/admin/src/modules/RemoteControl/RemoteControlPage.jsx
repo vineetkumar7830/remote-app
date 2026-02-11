@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { ArrowLeft, Monitor, Maximize, RefreshCw, Power, Camera, MousePointer2, Keyboard, ShieldCheck, History, Database, Contact, Image as ImageIcon } from 'lucide-react';
+import { ArrowLeft, Monitor, Maximize, RefreshCw, Power, Camera, MousePointer2, Keyboard, ShieldCheck, History, Database, Contact, Image as ImageIcon, Download, Copy, Check } from 'lucide-react';
 import socketService from '../../SocketService';
 import axios from 'axios';
 
@@ -14,6 +14,7 @@ const RemoteControlPage = () => {
     const [status, setStatus] = useState('Standby');
     const [screenshot, setScreenshot] = useState(null);
     const [isCapturing, setIsCapturing] = useState(false);
+    const [copiedId, setCopiedId] = useState(null);
     const [sessionData, setSessionData] = useState({
         contacts: [],
         media: [],
@@ -22,6 +23,21 @@ const RemoteControlPage = () => {
     });
     const [activeTab, setActiveTab] = useState('live');
     const [isControlEnabled, setIsControlEnabled] = useState(false);
+
+    const downloadFile = (dataUrl, filename) => {
+        const link = document.createElement('a');
+        link.href = dataUrl;
+        link.download = filename || `download-${Date.now()}.jpg`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+    };
+
+    const copyToClipboard = (text, id) => {
+        navigator.clipboard.writeText(text);
+        setCopiedId(id);
+        setTimeout(() => setCopiedId(null), 2000);
+    };
 
     useEffect(() => {
         // Join as Admin to avoid overwriting hostId
@@ -40,10 +56,14 @@ const RemoteControlPage = () => {
         };
 
         const handleAccessResponse = (data) => {
+            console.log('Received access:response:', data);
             if (data.accepted) {
                 setStatus('Full Control');
                 setIsControlEnabled(true);
                 fetchSessionLogs();
+            } else {
+                setStatus('Denied');
+                alert("Access was denied by the device.");
             }
         };
 
@@ -241,11 +261,19 @@ const RemoteControlPage = () => {
                                 <div style={{ width: '100%', height: '100%', overflowY: 'auto', padding: '2rem' }}>
                                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: '1.5rem' }}>
                                         {sessionData?.screenshots?.length > 0 ? sessionData.screenshots.map((s, i) => (
-                                            <div key={i} className="glass-card" style={{ padding: '8px', borderRadius: '12px', background: 'rgba(255,255,255,0.02)' }}>
+                                            <div key={i} className="glass-card" style={{ padding: '8px', borderRadius: '12px', background: 'rgba(255,255,255,0.02)', position: 'relative' }}>
                                                 <img src={s.url || s} style={{ width: '100%', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.05)' }} />
-                                                <p style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '8px', textAlign: 'center', fontWeight: 600 }}>
-                                                    {s.timestamp ? new Date(s.timestamp).toLocaleTimeString() : 'Capture'}
-                                                </p>
+                                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '8px', padding: '0 4px' }}>
+                                                    <p style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: 600 }}>
+                                                        {s.timestamp ? new Date(s.timestamp).toLocaleTimeString() : 'Capture'}
+                                                    </p>
+                                                    <button
+                                                        onClick={() => downloadFile(s.url || s, `screenshot-${i}.jpg`)}
+                                                        style={{ background: 'none', border: 'none', color: 'var(--primary)', cursor: 'pointer', padding: '4px' }}
+                                                    >
+                                                        <Download size={14} />
+                                                    </button>
+                                                </div>
                                             </div>
                                         )) : <p style={{ textAlign: 'center', gridColumn: '1/-1', color: 'var(--text-muted)' }}>No historical captures found.</p>}
                                     </div>
@@ -264,7 +292,12 @@ const RemoteControlPage = () => {
                                                         <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>{c.phone}</p>
                                                     </div>
                                                 </div>
-                                                <ShieldCheck size={16} color="var(--primary)" style={{ opacity: 0.5 }} />
+                                                <button
+                                                    onClick={() => copyToClipboard(`${c.name}: ${c.phone}`, i)}
+                                                    style={{ background: 'none', border: 'none', color: copiedId === i ? '#10b981' : 'var(--primary)', cursor: 'pointer' }}
+                                                >
+                                                    {copiedId === i ? <Check size={18} /> : <Copy size={18} />}
+                                                </button>
                                             </div>
                                         )) : <p style={{ textAlign: 'center', color: 'var(--text-muted)' }}>No contact logs retrieved yet.</p>}
                                     </div>
@@ -275,9 +308,17 @@ const RemoteControlPage = () => {
                                 <div style={{ width: '100%', height: '100%', overflowY: 'auto', padding: '2rem' }}>
                                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: '1.5rem' }}>
                                         {sessionData?.media?.length > 0 ? sessionData.media.map((m, i) => (
-                                            <div key={i} className="glass-card" style={{ padding: '8px', display: 'flex', flexDirection: 'column' }}>
+                                            <div key={i} className="glass-card" style={{ padding: '8px', display: 'flex', flexDirection: 'column', position: 'relative' }}>
                                                 <img src={m.url} style={{ width: '100%', borderRadius: '8px', objectFit: 'cover', height: '120px' }} />
-                                                <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '10px', fontWeight: 600 }}>Stored {new Date(m.timestamp).toLocaleDateString()}</p>
+                                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '10px' }}>
+                                                    <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontWeight: 600 }}>{new Date(m.timestamp).toLocaleDateString()}</p>
+                                                    <button
+                                                        onClick={() => downloadFile(m.url, `media-${i}.jpg`)}
+                                                        style={{ background: 'none', border: 'none', color: 'var(--primary)', cursor: 'pointer' }}
+                                                    >
+                                                        <Download size={16} />
+                                                    </button>
+                                                </div>
                                             </div>
                                         )) : <p style={{ textAlign: 'center', gridColumn: '1/-1', color: 'var(--text-muted)' }}>No media records found.</p>}
                                     </div>

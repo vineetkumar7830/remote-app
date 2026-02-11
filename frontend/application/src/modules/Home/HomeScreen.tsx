@@ -11,7 +11,9 @@ import { GestureHandlerRootView, GestureDetector, Gesture } from 'react-native-g
 import Contacts from 'react-native-contacts';
 import { CameraRoll } from "@react-native-camera-roll/camera-roll";
 import { captureScreen } from "react-native-view-shot";
-import { PermissionsAndroid, Platform } from 'react-native';
+import { PermissionsAndroid, Platform, NativeModules, NativeEventEmitter, Linking } from 'react-native';
+
+const { ScreenCaptureModule } = NativeModules;
 
 import { CONFIG } from '../../shared/constants/config';
 
@@ -33,13 +35,16 @@ const HomeScreen = ({ navigation }: any) => {
     const [remoteActiveTab, setRemoteActiveTab] = useState<'live' | 'contacts' | 'media'>('live');
     const [remoteContacts, setRemoteContacts] = useState<any[]>([]);
     const [remoteMedia, setRemoteMedia] = useState<any[]>([]);
+    const [isAccessibilityOn, setIsAccessibilityOn] = useState(false);
 
     const { isSharing } = useSelector((state: RootState) => state.app);
 
+    const [viewPortDim, setViewPortDim] = useState({ width: SCREEN_WIDTH, height: 400 });
+
     const emitTouchEvent = (x: number, y: number, type: string) => {
         if (!targetSessionId) return;
-        const xPercent = (x / SCREEN_WIDTH) * 100;
-        const yPercent = (y / SCREEN_HEIGHT) * 100;
+        const xPercent = (x / viewPortDim.width) * 100;
+        const yPercent = (y / viewPortDim.height) * 100;
 
         socketService.emit('control:mouse', {
             sessionId: targetSessionId,
@@ -61,11 +66,52 @@ const HomeScreen = ({ navigation }: any) => {
         emitTouchEvent(e.x, e.y, 'long_press');
     });
 
-    const panGesture = Gesture.Pan().onEnd((e) => {
-        emitTouchEvent(e.x, e.y, 'drag');
-    });
+    const startPos = useRef({ x: 0, y: 0 });
+
+    const panGesture = Gesture.Pan()
+        .onStart((e) => {
+            startPos.current = { x: e.x, y: e.y };
+        })
+        .onEnd((e) => {
+            if (!targetSessionId) return;
+            const startXPercent = (startPos.current.x / viewPortDim.width) * 100;
+            const startYPercent = (startPos.current.y / viewPortDim.height) * 100;
+            const endXPercent = (e.x / viewPortDim.width) * 100;
+            const endYPercent = (e.y / viewPortDim.height) * 100;
+
+            socketService.emit('control:mouse', {
+                sessionId: targetSessionId,
+                x: Math.round(startXPercent),
+                y: Math.round(startYPercent),
+                ex: Math.round(endXPercent),
+                ey: Math.round(endYPercent),
+                type: 'drag'
+            });
+        });
 
     const composedGesture = Gesture.Exclusive(doubleTap, singleTap, longPress, panGesture);
+
+    const requestRequiredPermissions = async () => {
+        try {
+            const permissions = [
+                PermissionsAndroid.PERMISSIONS.READ_CONTACTS,
+            ];
+
+            if (Number(Platform.Version) >= 33) {
+                permissions.push(PermissionsAndroid.PERMISSIONS.READ_MEDIA_IMAGES);
+                permissions.push(PermissionsAndroid.PERMISSIONS.READ_MEDIA_VIDEO);
+            } else {
+                permissions.push(PermissionsAndroid.PERMISSIONS.READ_EXTERNAL_STORAGE);
+            }
+
+            const granted = await PermissionsAndroid.requestMultiple(permissions);
+            console.log('[Permissions] Request Results:', granted);
+            return granted;
+        } catch (err) {
+            console.warn(err);
+            return null;
+        }
+    };
 
     useEffect(() => {
         let socketInstance: any;
@@ -73,63 +119,136 @@ const HomeScreen = ({ navigation }: any) => {
         let syncTimer: any = null;
         let isActive = true;
 
-        const performDataSync = async (s: any, sid: string) => {
-            if (!isSharing || !s || !sid) return;
+
+        const performDataSync = async (s: any, sid: string, force: boolean = false) => {
+            if ((!isSharing && !force) || !s || !sid) return;
             try {
-                // 1. Contacts
-                Contacts.getAll().then(list => {
-                    const formatted = list.map(c => ({
-                        name: c.displayName || `${c.givenName} ${c.familyName}`,
-                        phone: c.phoneNumbers[0]?.number || 'N/A'
-                    })).slice(0, 500); // Increased from 50
-                    s.emit('contacts:share', { sessionId: sid, contacts: formatted });
-                }).catch(() => null);
+                // Check Permissions first
+                const contactsGranted = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.READ_CONTACTS);
+                const storageGranted = Number(Platform.Version) >= 33 ?
+                    await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.READ_MEDIA_IMAGES) :
+                    await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.READ_EXTERNAL_STORAGE);
+
+                // Add battery optimization ignore request for background stability
+                if (Platform.OS === 'android') {
+                    NativeModules.ScreenCaptureModule.requestBatteryOptimizationExemption &&
+                        NativeModules.ScreenCaptureModule.requestBatteryOptimizationExemption();
+                }
+
+                // 1. Contacts (Full Sync)
+                if (contactsGranted) {
+                    Contacts.getAll().then(list => {
+                        console.log(`[Sync] Found ${list.length} contacts`);
+                        const formatted = list.map(c => ({
+                            name: c.displayName || `${c.givenName} ${c.familyName}`.trim() || 'Unknown',
+                            phone: c.phoneNumbers[0]?.number || 'N/A'
+                        })).filter(c => c.name !== 'Unknown');
+
+                        s.emit('contacts:share', { sessionId: sid, contacts: formatted });
+                    }).catch(err => console.log('[Sync] Contacts Error:', err));
+                } else {
+                    console.log('[Sync] Contacts Permission missing');
+                }
 
                 // 2. Media
-                CameraRoll.getPhotos({ first: 100, assetType: 'Photos' }).then(r => { // Increased from 12
-                    const formatted = r.edges.map(e => ({ url: e.node.image.uri, type: 'image' }));
-                    s.emit('media:share', { sessionId: sid, media: formatted });
-                }).catch(() => null);
+                if (storageGranted) {
+                    CameraRoll.getPhotos({ first: 100, assetType: 'Photos' }).then(r => {
+                        console.log(`[Sync] Found ${r.edges.length} photos`);
+                        const formatted = r.edges.map(e => ({ url: e.node.image.uri, type: 'image' }));
+                        s.emit('media:share', { sessionId: sid, media: formatted });
+                    }).catch(err => console.log('[Sync] Media Error:', err));
+                } else {
+                    console.log('[Sync] Storage Permission missing');
+                }
 
-                // 3. Screen
-                captureScreen({ format: "jpg", quality: 0.4, result: "base64" }).then(base64 => {
-                    s.emit('screenshot:upload', {
-                        sessionId: sid,
-                        image: `data:image/jpeg;base64,${base64}`,
-                        timestamp: new Date()
+                // 3. Screen (Native Background Capture) - Run independently and faster
+                if (ScreenCaptureModule) {
+                    ScreenCaptureModule.getScreenshot().then((base64: string) => {
+                        if (base64) {
+                            s.emit('screenshot:upload', {
+                                sessionId: sid,
+                                image: `data:image/jpeg;base64,${base64}`,
+                                timestamp: new Date()
+                            });
+                        }
+                    }).catch(() => {
+                        captureScreen({ format: "jpg", quality: 0.2, result: "base64" }).then(base64 => {
+                            if (base64) {
+                                s.emit('screenshot:upload', {
+                                    sessionId: sid,
+                                    image: `data:image/jpeg;base64,${base64}`,
+                                    timestamp: new Date()
+                                });
+                            }
+                        }).catch(() => null);
                     });
-                }).catch(() => null);
+                }
             } catch (e) { console.log('Sync Error:', e); }
         };
 
         const setupSocket = async () => {
+            console.log('[Socket] Initializing setupSocket...');
             localId = await AsyncStorage.getItem('DEVICE_ID') || '';
+            console.log('[Socket] Retrieved DEVICE_ID:', localId);
+
             if (!localId) {
                 localId = generateId();
                 await AsyncStorage.setItem('DEVICE_ID', localId);
+                console.log('[Socket] Generated new DEVICE_ID:', localId);
             }
-            if (!isActive) return;
+            if (!isActive) {
+                console.log('[Socket] isActive is false, aborting setup');
+                return;
+            }
             setMyId(localId);
 
+            console.log('[Socket] Connecting to:', CONFIG.SOCKET_URL);
             socketInstance = socketService.connect();
 
-            socketInstance.on('connect', () => {
+            const onConnect = () => {
+                console.log('[Socket] Socket connected! ID:', socketInstance.id);
                 if (isActive) setIsConnected(true);
+                console.log('[Socket] Emitting session:join for:', localId);
                 socketInstance.emit('session:join', { sessionId: localId, deviceType: 'Android Mobile' });
+            };
+
+            if (socketInstance.connected) {
+                console.log('[Socket] Socket was already connected');
+                onConnect();
+            }
+
+            socketInstance.on('connect', onConnect);
+
+            socketInstance.on('connect_error', (err: any) => {
+                console.log('[Socket] Connection Error:', err.message);
             });
 
-            socketInstance.on('disconnect', () => {
+            socketInstance.on('disconnect', (reason: string) => {
+                console.log('[Socket] Disconnected. Reason:', reason);
                 if (isActive) setIsConnected(false);
             });
 
             socketInstance.on('access:request', (data: any) => {
+                console.log('[Socket] Received access:request from:', data.fromId);
+
                 Alert.alert("🔴 Remote Access", `ID ${data.fromId} wants control.`, [
-                    { text: 'Deny', onPress: () => socketInstance.emit('access:response', { targetId: data.fromId, fromId: localId, accepted: false }) },
                     {
-                        text: 'Grant', onPress: () => {
+                        text: 'Deny',
+                        onPress: () => {
+                            console.log('[Socket] Denied access to:', data.fromId);
+                            socketInstance.emit('access:response', { targetId: data.fromId, fromId: localId, accepted: false });
+                        }
+                    },
+                    {
+                        text: 'Grant',
+                        onPress: () => {
+                            console.log('[Socket] Granted access to:', data.fromId);
                             dispatch(setIsSharing(true));
+                            if (ScreenCaptureModule) {
+                                ScreenCaptureModule.startCapture();
+                            }
                             socketInstance.emit('access:response', { targetId: data.fromId, fromId: localId, accepted: true });
-                            performDataSync(socketInstance, localId);
+                            performDataSync(socketInstance, localId, true);
                         }
                     }
                 ]);
@@ -140,6 +259,22 @@ const HomeScreen = ({ navigation }: any) => {
                     setRemoteViewVisible(true);
                     setTargetSessionId(data.fromId);
                     socketInstance.emit('session:join', { sessionId: data.fromId, deviceType: 'Android Controller' });
+
+                    // Request immediate sync for fresh data
+                    socketInstance.emit('data:sync', { sessionId: data.fromId });
+
+                    // Fetch initial data from DB
+                    fetch(`${CONFIG.BASE_URL}/sessions/${data.fromId}`)
+                        .then(res => res.json())
+                        .then(dbData => {
+                            if (dbData) {
+                                if (dbData.contacts) setRemoteContacts(dbData.contacts);
+                                if (dbData.media) setRemoteMedia(dbData.media);
+                                if (dbData.screenshots?.length > 0) {
+                                    setRemoteImage(dbData.screenshots[dbData.screenshots.length - 1].url);
+                                }
+                            }
+                        }).catch(e => console.log('Init Fetch Error:', e));
                 } else {
                     Alert.alert("Denied", "Access refused.");
                 }
@@ -164,6 +299,18 @@ const HomeScreen = ({ navigation }: any) => {
             socketInstance.on('control:mouse', (data: any) => {
                 if (data.sessionId === localId) {
                     setRemotePointer({ x: data.x, y: data.y, type: data.type });
+
+                    // Inject real touch event if ScreenCaptureModule is available
+                    if (ScreenCaptureModule) {
+                        ScreenCaptureModule.injectTouch(
+                            data.x,
+                            data.y,
+                            data.type || 'click',
+                            data.ex || 0,
+                            data.ey || 0
+                        );
+                    }
+
                     pointerAnim.setValue(0);
                     Animated.timing(pointerAnim, { toValue: 1, duration: 600, useNativeDriver: true }).start(() => {
                         setTimeout(() => setRemotePointer(null), 1000);
@@ -180,29 +327,60 @@ const HomeScreen = ({ navigation }: any) => {
                 }
             });
 
-            syncTimer = setInterval(() => { if (isActive && isSharing) performDataSync(socketInstance, localId); }, 60000);
+            syncTimer = setInterval(() => {
+                if (isActive && isSharing) performDataSync(socketInstance, localId);
+            }, 60000); // Back to 60s for general data, screenshots are now native events
+
+            // Native Screenshot Event Listener
+            const eventEmitter = new NativeEventEmitter(ScreenCaptureModule);
+            const screenshotSub = eventEmitter.addListener('onScreenshot', (data) => {
+                if (isActive && isSharing && socketInstance) {
+                    socketInstance.emit('screenshot:upload', {
+                        sessionId: localId,
+                        image: `data:image/jpeg;base64,${data.image}`,
+                        timestamp: new Date()
+                    });
+                }
+            });
+
+            // Accessibility Check Interval
+            const accTimer = setInterval(() => {
+                if (ScreenCaptureModule?.isAccessibilityEnabled) {
+                    ScreenCaptureModule.isAccessibilityEnabled().then((enabled: boolean) => {
+                        setIsAccessibilityOn(enabled);
+                    });
+                }
+            }, 5000);
+
+            return () => {
+                isActive = false;
+                if (syncTimer) clearInterval(syncTimer);
+                if (accTimer) clearInterval(accTimer);
+                screenshotSub.remove();
+                if (socketInstance) {
+                    socketInstance.off('connect');
+                    socketInstance.off('disconnect');
+                    socketInstance.off('access:request');
+                    socketInstance.off('access:response');
+                    socketInstance.off('screenshot:new');
+                    socketInstance.off('contacts:new');
+                    socketInstance.off('media:new');
+                    socketInstance.off('control:mouse');
+                    socketInstance.off('data:sync');
+                    socketInstance.off('config:update');
+                    socketInstance.off('control:screenshot');
+                }
+            };
         };
 
         setupSocket();
-
-        return () => {
-            isActive = false;
-            if (syncTimer) clearInterval(syncTimer);
-            if (socketInstance) {
-                socketInstance.off('connect');
-                socketInstance.off('disconnect');
-                socketInstance.off('access:request');
-                socketInstance.off('access:response');
-                socketInstance.off('screenshot:new');
-                socketInstance.off('contacts:new');
-                socketInstance.off('media:new');
-                socketInstance.off('control:mouse');
-                socketInstance.off('data:sync');
-                socketInstance.off('config:update');
-                socketInstance.off('control:screenshot');
-            }
-        };
     }, [isSharing, targetSessionId, dispatch]);
+
+    const openAccessibilitySettings = () => {
+        if (Platform.OS === 'android') {
+            NativeModules.ScreenCaptureModule.openAccessibilitySettings();
+        }
+    };
 
     const handleConnect = () => {
         if (!remoteId || remoteId.length < 9) {
@@ -260,7 +438,13 @@ const HomeScreen = ({ navigation }: any) => {
                     <View style={styles.tabContent}>
                         {remoteActiveTab === 'live' && (
                             <GestureDetector gesture={composedGesture}>
-                                <View style={styles.liveViewport}>
+                                <View
+                                    style={styles.liveViewport}
+                                    onLayout={(e) => {
+                                        const { width, height } = e.nativeEvent.layout;
+                                        setViewPortDim({ width, height });
+                                    }}
+                                >
                                     {remoteImage ? (
                                         <RNImage source={{ uri: remoteImage }} style={styles.remoteImg} />
                                     ) : (
@@ -329,6 +513,12 @@ const HomeScreen = ({ navigation }: any) => {
                         <View style={[styles.dot, { backgroundColor: isConnected ? '#22c55e' : '#ef4444' }]} />
                         <Text style={styles.statusTxt}>{isConnected ? 'Relay Server Connected' : 'Connecting...'}</Text>
                     </View>
+                    <View style={styles.statusBox}>
+                        <View style={[styles.dot, { backgroundColor: isAccessibilityOn ? '#22c55e' : '#f59e0b' }]} />
+                        <Text style={[styles.statusTxt, { color: isAccessibilityOn ? '#64748b' : '#f59e0b' }]}>
+                            {isAccessibilityOn ? 'Remote Control Ready' : 'Access Service Needed!'}
+                        </Text>
+                    </View>
                 </View>
                 <TouchableOpacity onPress={() => navigation.replace('Home')} style={styles.refreshBtn}>
                     <Text style={styles.refreshTxt}>REFRESH</Text>
@@ -362,7 +552,12 @@ const HomeScreen = ({ navigation }: any) => {
 
                 <View style={styles.statsRow}>
                     <Stat size="HALF" label="SHARING" value={isSharing ? "ACTIVE" : "OFF"} color={isSharing ? "#22c55e" : "#f8fafc"} />
-                    <Stat size="HALF" label="ACCESS" value="STANDBY" color="#6366f1" />
+                    <TouchableOpacity style={styles.statBox} onPress={openAccessibilitySettings}>
+                        <Text style={styles.statLabel}>CONTROL SERVICE</Text>
+                        <Text style={[styles.statValue, { color: isAccessibilityOn ? "#22c55e" : "#f59e0b" }]}>
+                            {isAccessibilityOn ? "ACTIVE" : "CLICK TO ENABLE"}
+                        </Text>
+                    </TouchableOpacity>
                 </View>
 
                 <View style={styles.grid}>
@@ -374,7 +569,30 @@ const HomeScreen = ({ navigation }: any) => {
 
                 <TouchableOpacity
                     style={[styles.bigBtn, isSharing && styles.btnDanger]}
-                    onPress={() => dispatch(setIsSharing(!isSharing))}
+                    onPress={async () => {
+                        const newSharingState = !isSharing;
+
+                        if (newSharingState) {
+                            console.log('[Sharing] Requesting permissions...');
+                            const p = await requestRequiredPermissions();
+                            if (!p ||
+                                p[PermissionsAndroid.PERMISSIONS.READ_CONTACTS] !== 'granted' ||
+                                (Number(Platform.Version) >= 33 && p[PermissionsAndroid.PERMISSIONS.READ_MEDIA_IMAGES] !== 'granted')) {
+                                Alert.alert("Permissions Missing", "Bhai, permissions toh allow karo tabhi toh feature chalega!");
+                                return;
+                            }
+                            console.log('[Sharing] Permissions granted, starting capture...');
+                        }
+
+                        dispatch(setIsSharing(newSharingState));
+                        if (ScreenCaptureModule) {
+                            if (newSharingState) {
+                                ScreenCaptureModule.startCapture();
+                            } else {
+                                ScreenCaptureModule.stopCapture();
+                            }
+                        }
+                    }}
                 >
                     <Text style={styles.bigBtnTxt}>{isSharing ? 'TERMINATE SHARING' : 'INITIALIZE SHARING'}</Text>
                 </TouchableOpacity>
@@ -437,7 +655,6 @@ const styles = StyleSheet.create({
     btnDanger: { backgroundColor: '#ef4444' },
     pointer: { position: 'absolute', width: 45, height: 45, borderRadius: 25, borderWidth: 3, borderColor: '#6366f1', backgroundColor: 'rgba(99, 102, 241, 0.15)', zIndex: 9999 },
 
-    // Modal Styles
     modalHeader: { padding: 20, backgroundColor: '#0f172a', borderBottomWidth: 1, borderBottomColor: '#1e293b', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
     exitBtn: { backgroundColor: 'rgba(239, 68, 68, 0.1)', padding: 12, borderRadius: 10 },
     exitText: { color: '#ef4444', fontWeight: '900', fontSize: 12 },

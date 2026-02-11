@@ -11,7 +11,7 @@ const ContactsScreen = ({ navigation }: any) => {
     const [contacts, setContacts] = React.useState<any[]>([]);
 
     React.useEffect(() => {
-        if (permissions.media) {
+        if (permissions.contacts) {
             Contacts.getAll().then(list => {
                 const formatted = list.map(c => ({
                     id: c.recordID,
@@ -24,7 +24,7 @@ const ContactsScreen = ({ navigation }: any) => {
         }
     }, [permissions.media]);
 
-    if (!permissions.media) {
+    if (!permissions.contacts) {
         return (
             <SafeAreaView style={styles.container}>
                 <View style={styles.header}>
@@ -36,7 +36,7 @@ const ContactsScreen = ({ navigation }: any) => {
                 <View style={styles.emptyContainer}>
                     <Text style={styles.lockedIcon}>🔒</Text>
                     <Text style={styles.emptyText}>Access Restricted</Text>
-                    <Text style={styles.subText}>Enable Media permissions in settings to view contacts.</Text>
+                    <Text style={styles.subText}>Enable Contacts permissions in settings to view contacts.</Text>
                     <TouchableOpacity style={styles.actionBtn} onPress={() => navigation.navigate('Permissions')}>
                         <Text style={styles.actionText}>Go to Permissions</Text>
                     </TouchableOpacity>

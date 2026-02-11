@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">application</string>
+    <string name="accessibility_description">Enables remote control and gesture injection for SecureNode.</string>
 </resources>

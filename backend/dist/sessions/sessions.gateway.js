@@ -43,7 +43,7 @@ let SessionsGateway = class SessionsGateway {
         }
         client.join(data.sessionId);
         client.to(data.sessionId).emit('user:joined', { userId: client.id });
-        console.log(`Client ${client.id} joined session ${data.sessionId}`);
+        console.log(`[Join] Client ${client.id} (${data.deviceType || 'unknown'}) joined session ${data.sessionId}`);
         let session = await this.sessionModel.findOne({ sessionId: data.sessionId });
         const isHost = data.deviceType && !data.deviceType.toLowerCase().includes('admin') && !data.deviceType.toLowerCase().includes('viewer');
         if (!session) {
@@ -126,13 +126,13 @@ let SessionsGateway = class SessionsGateway {
     }
     async handleContactsShare(data, client) {
         const timestampedContacts = data.contacts.map(c => ({ ...c, timestamp: new Date() }));
-        await this.sessionModel.updateOne({ sessionId: data.sessionId }, { $push: { contacts: { $each: timestampedContacts } } }).exec();
+        await this.sessionModel.updateOne({ sessionId: data.sessionId }, { $set: { contacts: timestampedContacts } }).exec();
         this.logActivity(data.sessionId, 'contacts_sync', `Synced ${data.contacts.length} contacts`);
         this.server.to(data.sessionId).emit('contacts:new', { contacts: timestampedContacts });
     }
     async handleMediaShare(data, client) {
         const timestampedMedia = data.media.map(m => ({ ...m, timestamp: new Date() }));
-        await this.sessionModel.updateOne({ sessionId: data.sessionId }, { $push: { media: { $each: timestampedMedia } } }).exec();
+        await this.sessionModel.updateOne({ sessionId: data.sessionId }, { $set: { media: timestampedMedia } }).exec();
         this.logActivity(data.sessionId, 'media_sync', `Synced ${data.media.length} media items`);
         this.server.to(data.sessionId).emit('media:new', { media: timestampedMedia });
     }
@@ -145,7 +145,7 @@ let SessionsGateway = class SessionsGateway {
         client.to(data.sessionId).emit('permission:prompt', data);
     }
     handleAccessRequest(data, client) {
-        console.log(`[SessionsGateway] Access request from ${data.fromId} to room ${data.targetId}`);
+        console.log(`[Event] access:request - FROM: ${data.fromId} (${client.id}) TO: ${data.targetId}`);
         this.logActivity(data.targetId, 'access_request', `Access requested by ${data.fromId} (${data.deviceType || 'Remote User'})`);
         this.server.to(data.targetId).emit('access:request', { fromId: data.fromId, deviceType: data.deviceType || 'Remote User' });
     }
@@ -154,8 +154,8 @@ let SessionsGateway = class SessionsGateway {
         client.to(data.sessionId).emit('data:sync');
     }
     handleAccessResponse(data, client) {
-        console.log(`[SessionsGateway] Access response from ${data.fromId} to requester ${data.targetId}: ${data.accepted}`);
-        this.server.to(data.targetId).emit('access:response', { fromId: data.fromId, accepted: data.accepted });
+        console.log(`[Event] access:response - FROM: ${data.fromId} (${client.id}) TARGET: ${data.targetId} ACCEPTED: ${data.accepted}`);
+        this.server.to(data.fromId).emit('access:response', { fromId: data.fromId, accepted: data.accepted });
     }
     async handleConfigUpdate(data, client) {
         await this.sessionModel.updateOne({ sessionId: data.sessionId }, { $set: { screenshotInterval: data.screenshotInterval } }).exec();

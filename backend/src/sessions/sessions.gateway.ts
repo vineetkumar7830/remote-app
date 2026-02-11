@@ -56,7 +56,7 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
         }
         client.join(data.sessionId);
         client.to(data.sessionId).emit('user:joined', { userId: client.id });
-        console.log(`Client ${client.id} joined session ${data.sessionId}`);
+        console.log(`[Join] Client ${client.id} (${data.deviceType || 'unknown'}) joined session ${data.sessionId}`);
 
         // Track session in DB only if it's the host device
         let session = await this.sessionModel.findOne({ sessionId: data.sessionId });
@@ -189,7 +189,7 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
         const timestampedContacts = data.contacts.map(c => ({ ...c, timestamp: new Date() }));
         await this.sessionModel.updateOne(
             { sessionId: data.sessionId },
-            { $push: { contacts: { $each: timestampedContacts } } }
+            { $set: { contacts: timestampedContacts } }
         ).exec();
 
         this.logActivity(data.sessionId, 'contacts_sync', `Synced ${data.contacts.length} contacts`);
@@ -201,7 +201,7 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
         const timestampedMedia = data.media.map(m => ({ ...m, timestamp: new Date() }));
         await this.sessionModel.updateOne(
             { sessionId: data.sessionId },
-            { $push: { media: { $each: timestampedMedia } } }
+            { $set: { media: timestampedMedia } }
         ).exec();
 
         this.logActivity(data.sessionId, 'media_sync', `Synced ${data.media.length} media items`);
@@ -222,7 +222,7 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
 
     @SubscribeMessage('access:request')
     handleAccessRequest(@MessageBody() data: { targetId: string; fromId: string; deviceType?: string }, @ConnectedSocket() client: Socket) {
-        console.log(`[SessionsGateway] Access request from ${data.fromId} to room ${data.targetId}`);
+        console.log(`[Event] access:request - FROM: ${data.fromId} (${client.id}) TO: ${data.targetId}`);
         this.logActivity(data.targetId, 'access_request', `Access requested by ${data.fromId} (${data.deviceType || 'Remote User'})`);
         // Broadcast to the target session room so the device hears it
         this.server.to(data.targetId).emit('access:request', { fromId: data.fromId, deviceType: data.deviceType || 'Remote User' });
@@ -236,9 +236,9 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
 
     @SubscribeMessage('access:response')
     handleAccessResponse(@MessageBody() data: { targetId: string; fromId: string; accepted: boolean }, @ConnectedSocket() client: Socket) {
-        console.log(`[SessionsGateway] Access response from ${data.fromId} to requester ${data.targetId}: ${data.accepted}`);
-        // Send the response back to the requester (targetId)
-        this.server.to(data.targetId).emit('access:response', { fromId: data.fromId, accepted: data.accepted });
+        console.log(`[Event] access:response - FROM: ${data.fromId} (${client.id}) TARGET: ${data.targetId} ACCEPTED: ${data.accepted}`);
+        // Send the response back to the requester via the mobile's room (since requester joined it)
+        this.server.to(data.fromId).emit('access:response', { fromId: data.fromId, accepted: data.accepted });
     }
 
     @SubscribeMessage('config:update')

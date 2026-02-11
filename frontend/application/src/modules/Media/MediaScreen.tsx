@@ -11,7 +11,7 @@ const MediaScreen = ({ navigation }: any) => {
     const [media, setMedia] = React.useState<any[]>([]);
 
     React.useEffect(() => {
-        if (permissions.media) {
+        if (permissions.storage) {
             CameraRoll.getPhotos({ first: 20, assetType: 'Photos' }).then(r => {
                 const formatted = r.edges.map((e, i) => ({
                     id: i.toString(),
@@ -22,7 +22,7 @@ const MediaScreen = ({ navigation }: any) => {
         }
     }, [permissions.media]);
 
-    if (!permissions.media) {
+    if (!permissions.storage) {
         return (
             <SafeAreaView style={styles.container}>
                 <View style={styles.header}>

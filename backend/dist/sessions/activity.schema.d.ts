@@ -36,6 +36,15 @@ export declare const ActivitySchema: import("mongoose").Schema<Activity, import(
     }, "id"> & {
         id: string;
     }>;
+    y?: import("mongoose").SchemaDefinitionProperty<number, Activity, Document<unknown, {}, Activity, {
+        id: string;
+    }, import("mongoose").ResolveSchemaOptions<import("mongoose").DefaultSchemaOptions>> & Omit<Activity & Required<{
+        _id: Types.ObjectId;
+    }> & {
+        __v: number;
+    }, "id"> & {
+        id: string;
+    }>;
     sessionId?: import("mongoose").SchemaDefinitionProperty<string, Activity, Document<unknown, {}, Activity, {
         id: string;
     }, import("mongoose").ResolveSchemaOptions<import("mongoose").DefaultSchemaOptions>> & Omit<Activity & Required<{
@@ -64,15 +73,6 @@ export declare const ActivitySchema: import("mongoose").Schema<Activity, import(
         id: string;
     }>;
     x?: import("mongoose").SchemaDefinitionProperty<number, Activity, Document<unknown, {}, Activity, {
-        id: string;
-    }, import("mongoose").ResolveSchemaOptions<import("mongoose").DefaultSchemaOptions>> & Omit<Activity & Required<{
-        _id: Types.ObjectId;
-    }> & {
-        __v: number;
-    }, "id"> & {
-        id: string;
-    }>;
-    y?: import("mongoose").SchemaDefinitionProperty<number, Activity, Document<unknown, {}, Activity, {
         id: string;
     }, import("mongoose").ResolveSchemaOptions<import("mongoose").DefaultSchemaOptions>> & Omit<Activity & Required<{
         _id: Types.ObjectId;

@@ -7,6 +7,8 @@ interface AppState {
         mouse: boolean;
         keyboard: boolean;
         media: boolean;
+        contacts: boolean;
+        storage: boolean;
     };
     permissionModal: {
         visible: boolean;
@@ -24,6 +26,8 @@ const initialState: AppState = {
         mouse: false,
         keyboard: false,
         media: false,
+        contacts: false,
+        storage: false,
     },
     permissionModal: {
         visible: false,
